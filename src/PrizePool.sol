@@ -8,13 +8,26 @@ pragma solidity ^0.8.39;
  * @dev    Implements Chainlink VRFv2.5
  */
 contract PrizePool {
+    /* Errors */
+    error PrizePool__InsufficientTicketFee();
+
     uint256 private immutable i_entranceFee;
+    address payable[] private s_participants;
+
+    /* Events */
+    event ParticipantJoined(address indexed participant);
 
     constructor(uint256 entranceFee) {
         i_entranceFee = entranceFee;
     }
 
-    function joinPool() public payable {}
+    function joinPool() public payable {
+        if(msg.value < i_entranceFee) {
+            revert PrizePool__InsufficientTicketFee();
+        }
+        s_participants.push(payable(msg.sender));
+        emit ParticipantJoined(msg.sender);
+    }
 
     function pickWinner() public {}
 
