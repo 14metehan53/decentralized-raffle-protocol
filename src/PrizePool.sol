@@ -15,6 +15,11 @@ contract PrizePool is VRFConsumerBaseV2Plus {
     error PrizePool__InsufficientTicketFee();
     error PrizePool__TransferFailed();
     error PrizePool__PrizeNotOpen();
+    error PrizePool__UpkeepNotNeeded(
+        uint256 balance,
+        uint256 participantsLength,
+        uint256 prizeState
+    );
 
     /* Type Declarations */
     enum PrizeState {
@@ -58,39 +63,61 @@ contract PrizePool is VRFConsumerBaseV2Plus {
     }
 
     function joinPool() external payable {
-        if(msg.value < i_entranceFee) {
+        if (msg.value < i_entranceFee) {
             revert PrizePool__InsufficientTicketFee();
         }
 
-        if(s_prizeState != PrizeState.OPEN) revert PrizePool__PrizeNotOpen();
+        if (s_prizeState != PrizeState.OPEN) revert PrizePool__PrizeNotOpen();
 
         s_participants.push(payable(msg.sender));
         emit ParticipantJoined(msg.sender);
     }
 
-    function pickWinner() external {
-        if((block.timestamp - s_lastTimeStamp) < i_interval) revert();
+    function checkUpkeep(
+        bytes memory /* checkData */
+    ) public view returns (bool upkeepNeeded, bytes memory /* performData */) {
+        bool timeHasPassed = ((block.timestamp - s_lastTimeStamp) >=
+            i_interval);
+        bool isOpen = s_prizeState == PrizeState.OPEN;
+        bool hasBalance = address(this).balance > 0;
+        bool hasParticipants = s_participants.length > 0;
+
+        upkeepNeeded = timeHasPassed && isOpen && hasBalance && hasParticipants;
+
+        return (upkeepNeeded, "");
+    }
+
+    function performUpkeep(bytes calldata /* performData */) external {
+        (bool upkeepNeeded, ) = checkUpkeep("");
+        if (!upkeepNeeded)
+            revert PrizePool__UpkeepNotNeeded(
+                address(this).balance,
+                s_participants.length,
+                uint256(s_prizeState)
+            );
 
         s_prizeState = PrizeState.CALCULATING;
 
-        VRFV2PlusClient.RandomWordsRequest memory request = VRFV2PlusClient.RandomWordsRequest({
-            keyHash: i_keyHash,
-            subId: i_subscriptionId,
-            requestConfirmations: REQUEST_CONFIRMATIONS,
-            callbackGasLimit: i_callbackGasLimit,
-            numWords: NUM_WORDS,
-            // Set nativePayment to true to pay for VRF requests with Sepolia ETH instead of LINK
-            extraArgs: VRFV2PlusClient._argsToBytes(
-                VRFV2PlusClient.ExtraArgsV1({
-                    nativePayment: false
-                })
-            )
-        });
+        VRFV2PlusClient.RandomWordsRequest memory request = VRFV2PlusClient
+            .RandomWordsRequest({
+                keyHash: i_keyHash,
+                subId: i_subscriptionId,
+                requestConfirmations: REQUEST_CONFIRMATIONS,
+                callbackGasLimit: i_callbackGasLimit,
+                numWords: NUM_WORDS,
+                // Set nativePayment to true to pay for VRF requests with Sepolia ETH instead of LINK
+                extraArgs: VRFV2PlusClient._argsToBytes(
+                    VRFV2PlusClient.ExtraArgsV1({nativePayment: false})
+                )
+            }); // 17:33:00
 
-        uint256 requestId = s_vrfCoordinator.requestRandomWords(request);
+        s_vrfCoordinator.requestRandomWords(request);
     }
 
-    function fulfillRandomWords(uint256 requestId, uint256[] calldata randomWords) internal override {
+    function fulfillRandomWords(
+        uint256 /* requestId */,
+        uint256[] calldata randomWords
+    ) internal override {
         uint256 indexOfWinner = randomWords[0] % s_participants.length;
         address payable recentWinner = s_participants[indexOfWinner];
         s_recentWinner = recentWinner;
@@ -100,8 +127,10 @@ contract PrizePool is VRFConsumerBaseV2Plus {
         s_participants = new address payable[](0);
         s_lastTimeStamp = block.timestamp;
 
-        (bool success, ) = payable(s_recentWinner).call{value: address(this).balance}("");
-        if(!success) revert PrizePool__TransferFailed();
+        (bool success, ) = payable(s_recentWinner).call{
+            value: address(this).balance
+        }("");
+        if (!success) revert PrizePool__TransferFailed();
 
         emit WinnerSelected(s_recentWinner);
     }
@@ -109,7 +138,15 @@ contract PrizePool is VRFConsumerBaseV2Plus {
     /**
      * Getter Functions
      */
-    function getEntranceFee() external view returns(uint256) {
+    function getEntranceFee() external view returns (uint256) {
         return i_entranceFee;
+    }
+
+    function getPoolStatus() external view returns (PrizeState) {
+        return s_prizeState;
+    }
+
+    function getParticipant(uint256 index) external view returns (address) {
+        return s_participants[index];
     }
 }
