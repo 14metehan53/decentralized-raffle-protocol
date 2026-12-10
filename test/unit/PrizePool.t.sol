@@ -40,10 +40,7 @@ contract testPrizePool is Test {
     }
 
     function testPoolInitializesInActiveState() public view {
-        assertEq(
-            uint256(prizePool.getPoolStatus()),
-            uint256(PrizePool.PrizeState.OPEN)
-        );
+        assertEq(uint256(prizePool.getPoolStatus()), uint256(PrizePool.PrizeState.OPEN));
     }
 
     function testJoinPoolRevertsWhenFeeIsInsufficient() public {
@@ -77,9 +74,83 @@ contract testPrizePool is Test {
         vm.roll(block.number + 1);
 
         prizePool.performUpkeep("");
-        vm.expectRevert(PrizePool.PrizePool__InsufficientTicketFee.selector);
+        vm.expectRevert(PrizePool.PrizePool__PrizeNotOpen.selector);
 
         vm.prank(USER);
         prizePool.joinPool{value: entranceFee}();
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                              CHECK UPKEEP
+    //////////////////////////////////////////////////////////////*/
+    function testCheckUpkeepReturnsFalseWhenPoolIsEmpty() public {
+        vm.warp(block.timestamp + interval + 1);
+        vm.roll(block.number + 1);
+
+        (bool upkeepNeeded,) = prizePool.checkUpkeep("");
+
+        assert(!upkeepNeeded);
+    }
+
+    function testCheckUpkeepReturnsFalseWhenPoolIsNotActive() public {
+        vm.prank(USER);
+        prizePool.joinPool{value: entranceFee}();
+        vm.warp(block.timestamp + interval + 1);
+        vm.roll(block.number + 1);
+        prizePool.performUpkeep("");
+
+        (bool upkeepNeeded,) = prizePool.checkUpkeep("");
+
+        assert(!upkeepNeeded);
+    }
+
+    function testCheckUpkeepReturnsFalseIfEnoughTimeHasntPassed() public {
+        vm.prank(USER);
+        prizePool.joinPool{value: entranceFee}();
+
+        (bool upkeepNeeded,) = prizePool.checkUpkeep("");
+
+        assert(!upkeepNeeded);
+    }
+
+    function testCheckUpkeepReturnsTrueWhenParametersGood() public {
+        vm.prank(USER);
+        prizePool.joinPool{value: entranceFee}();
+        vm.warp(block.timestamp + interval + 1);
+        vm.roll(block.number + 1);
+
+        (bool upkeepNeeded,) = prizePool.checkUpkeep("");
+
+        assert(upkeepNeeded);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                             PERFORM UPKEEP
+    //////////////////////////////////////////////////////////////*/
+    function testPerformUpkeepExecutesOnlyWhenUpkeepNeeded() public {
+        vm.prank(USER);
+        prizePool.joinPool{value: entranceFee}();
+        vm.warp(block.timestamp + interval + 1);
+        vm.roll(block.number + 1);
+
+        prizePool.performUpkeep("");
+    }
+
+    function testPerformUpkeepRevertsWhenUpkeepNotNeeded() public {
+        uint256 currentBalance = 0;
+        uint256 numParticipants = 0;
+        PrizePool.PrizeState pState = prizePool.getPoolStatus();
+
+        vm.prank(USER);
+        prizePool.joinPool{value: entranceFee}();
+        currentBalance = currentBalance + entranceFee;
+        numParticipants = 1;
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                PrizePool.PrizePool__UpkeepNotNeeded.selector, currentBalance, numParticipants, pState
+            )
+        );
+        prizePool.performUpkeep("");
     }
 }

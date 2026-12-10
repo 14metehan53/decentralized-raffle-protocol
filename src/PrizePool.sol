@@ -15,11 +15,7 @@ contract PrizePool is VRFConsumerBaseV2Plus {
     error PrizePool__InsufficientTicketFee();
     error PrizePool__TransferFailed();
     error PrizePool__PrizeNotOpen();
-    error PrizePool__UpkeepNotNeeded(
-        uint256 balance,
-        uint256 participantsLength,
-        uint256 prizeState
-    );
+    error PrizePool__UpkeepNotNeeded(uint256 balance, uint256 participantsLength, uint256 prizeState);
 
     /* Type Declarations */
     enum PrizeState {
@@ -75,9 +71,15 @@ contract PrizePool is VRFConsumerBaseV2Plus {
 
     function checkUpkeep(
         bytes memory /* checkData */
-    ) public view returns (bool upkeepNeeded, bytes memory /* performData */) {
-        bool timeHasPassed = ((block.timestamp - s_lastTimeStamp) >=
-            i_interval);
+    )
+        public
+        view
+        returns (
+            bool upkeepNeeded,
+            bytes memory /* performData */
+        )
+    {
+        bool timeHasPassed = ((block.timestamp - s_lastTimeStamp) >= i_interval);
         bool isOpen = s_prizeState == PrizeState.OPEN;
         bool hasBalance = address(this).balance > 0;
         bool hasParticipants = s_participants.length > 0;
@@ -87,37 +89,39 @@ contract PrizePool is VRFConsumerBaseV2Plus {
         return (upkeepNeeded, "");
     }
 
-    function performUpkeep(bytes calldata /* performData */) external {
-        (bool upkeepNeeded, ) = checkUpkeep("");
-        if (!upkeepNeeded)
-            revert PrizePool__UpkeepNotNeeded(
-                address(this).balance,
-                s_participants.length,
-                uint256(s_prizeState)
-            );
+    function performUpkeep(
+        bytes calldata /* performData */
+    )
+        external
+    {
+        (bool upkeepNeeded,) = checkUpkeep("");
+        if (!upkeepNeeded) {
+            revert PrizePool__UpkeepNotNeeded(address(this).balance, s_participants.length, uint256(s_prizeState));
+        }
 
         s_prizeState = PrizeState.CALCULATING;
 
-        VRFV2PlusClient.RandomWordsRequest memory request = VRFV2PlusClient
-            .RandomWordsRequest({
-                keyHash: i_keyHash,
-                subId: i_subscriptionId,
-                requestConfirmations: REQUEST_CONFIRMATIONS,
-                callbackGasLimit: i_callbackGasLimit,
-                numWords: NUM_WORDS,
-                // Set nativePayment to true to pay for VRF requests with Sepolia ETH instead of LINK
-                extraArgs: VRFV2PlusClient._argsToBytes(
-                    VRFV2PlusClient.ExtraArgsV1({nativePayment: false})
-                )
-            }); // 17:33:00
+        VRFV2PlusClient.RandomWordsRequest memory request = VRFV2PlusClient.RandomWordsRequest({
+            keyHash: i_keyHash,
+            subId: i_subscriptionId,
+            requestConfirmations: REQUEST_CONFIRMATIONS,
+            callbackGasLimit: i_callbackGasLimit,
+            numWords: NUM_WORDS,
+            // Set nativePayment to true to pay for VRF requests with Sepolia ETH instead of LINK
+            extraArgs: VRFV2PlusClient._argsToBytes(VRFV2PlusClient.ExtraArgsV1({nativePayment: false}))
+        });
 
         s_vrfCoordinator.requestRandomWords(request);
     }
 
     function fulfillRandomWords(
-        uint256 /* requestId */,
+        uint256,
+        /* requestId */
         uint256[] calldata randomWords
-    ) internal override {
+    )
+        internal
+        override
+    {
         uint256 indexOfWinner = randomWords[0] % s_participants.length;
         address payable recentWinner = s_participants[indexOfWinner];
         s_recentWinner = recentWinner;
@@ -127,9 +131,7 @@ contract PrizePool is VRFConsumerBaseV2Plus {
         s_participants = new address payable[](0);
         s_lastTimeStamp = block.timestamp;
 
-        (bool success, ) = payable(s_recentWinner).call{
-            value: address(this).balance
-        }("");
+        (bool success,) = payable(s_recentWinner).call{value: address(this).balance}("");
         if (!success) revert PrizePool__TransferFailed();
 
         emit WinnerSelected(s_recentWinner);
