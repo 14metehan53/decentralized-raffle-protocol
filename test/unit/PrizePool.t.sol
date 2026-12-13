@@ -5,6 +5,8 @@ import {Test} from "forge-std/Test.sol";
 import {DeployPrizePool} from "script/DeployPrizePool.s.sol";
 import {PrizePool} from "src/PrizePool.sol";
 import {HelperConfig} from "script/HelperConfig.s.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {VRFCoordinatorV2_5Mock} from "@chainlink/contracts/src/v0.8/vrf/mocks/VRFCoordinatorV2_5Mock.sol";
 
 contract testPrizePool is Test {
     PrizePool public prizePool;
@@ -22,6 +24,21 @@ contract testPrizePool is Test {
 
     event ParticipantJoined(address indexed participant);
     event WinnerSelected(address indexed winner);
+
+    modifier poolJoined() {
+        vm.prank(USER);
+        prizePool.joinPool{value: entranceFee}();
+        vm.warp(block.timestamp + interval + 1);
+        vm.roll(block.number + 1);
+        _;
+    }
+
+    modifier skipFork() {
+        if (block.chainid != 31337) {
+            return;
+        }
+        _;
+    }
 
     function setUp() external {
         DeployPrizePool deployer = new DeployPrizePool();
@@ -152,5 +169,56 @@ contract testPrizePool is Test {
             )
         );
         prizePool.performUpkeep("");
+    }
+
+    function testPerformUpkeepSetsDrawingStatusAndEmitsRequestId() public poolJoined {
+        vm.recordLogs();
+        prizePool.performUpkeep("");
+
+        Vm.Log[] memory entries = vm.getRecordedLogs();
+        bytes32 requestId = entries[1].topics[1];
+
+        PrizePool.PrizeState prizeState = prizePool.getPoolStatus();
+        assert(uint256(requestId) > 0);
+        assert(prizeState == PrizePool.PrizeState.CALCULATING);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                           FULFILLRANDOMWORDS
+    //////////////////////////////////////////////////////////////*/
+    function testFulfillRandomWordsRevertsWithoutPriorUpkeep(uint256 randomRequestId) public poolJoined skipFork {
+        vm.expectRevert(VRFCoordinatorV2_5Mock.InvalidRequest.selector);
+        VRFCoordinatorV2_5Mock(vrfCoordinator).fulfillRandomWords(randomRequestId, address(prizePool));
+    }
+
+    function testFulfillRandomWordsSelectsWinnerResetsPoolAndTransfersPrize() public poolJoined {
+        uint256 additionalEntrants = 3;
+        uint256 startingIndex = 1;
+        address expectedWinner = address(1);
+
+        for (uint256 i = startingIndex; i < startingIndex + additionalEntrants; i++) {
+            address newParticipant = address(uint160(i));
+            hoax(newParticipant, 1 ether);
+            prizePool.joinPool{value: entranceFee}();
+        }
+        uint256 startingTimeStamp = prizePool.getLastTimeStamp();
+        uint256 winnerStartingBalance = expectedWinner.balance;
+
+        vm.recordLogs();
+        prizePool.performUpkeep("");
+        Vm.Log[] memory entries = vm.getRecordedLogs();
+        bytes32 requestId = entries[1].topics[1];
+        VRFCoordinatorV2_5Mock(vrfCoordinator).fulfillRandomWords(uint256(requestId), address(prizePool));
+
+        address recentWinner = prizePool.getRecentWinner();
+        PrizePool.PrizeState prizeState = prizePool.getPoolStatus();
+        uint256 winnerBalance = recentWinner.balance;
+        uint256 endingTimeStamp = prizePool.getLastTimeStamp();
+        uint256 prize = entranceFee * (additionalEntrants + 1);
+
+        assert(recentWinner == expectedWinner);
+        assert(prizeState == PrizePool.PrizeState.OPEN);
+        assert(winnerBalance == winnerStartingBalance + prize);
+        assert(endingTimeStamp > startingTimeStamp);
     }
 }

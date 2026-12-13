@@ -11,12 +11,6 @@ import {VRFV2PlusClient} from "@chainlink/contracts/src/v0.8/vrf/dev/libraries/V
  * @dev    Implements Chainlink VRFv2.5
  */
 contract PrizePool is VRFConsumerBaseV2Plus {
-    /* Errors */
-    error PrizePool__InsufficientTicketFee();
-    error PrizePool__TransferFailed();
-    error PrizePool__PrizeNotOpen();
-    error PrizePool__UpkeepNotNeeded(uint256 balance, uint256 participantsLength, uint256 prizeState);
-
     /* Type Declarations */
     enum PrizeState {
         OPEN,
@@ -39,6 +33,13 @@ contract PrizePool is VRFConsumerBaseV2Plus {
     /* Events */
     event ParticipantJoined(address indexed participant);
     event WinnerSelected(address indexed winner);
+    event RandomnessRequested(uint256 indexed requestId);
+
+    /* Errors */
+    error PrizePool__InsufficientTicketFee();
+    error PrizePool__TransferFailed();
+    error PrizePool__PrizeNotOpen();
+    error PrizePool__UpkeepNotNeeded(uint256 balance, uint256 participantsLength, uint256 prizeState);
 
     constructor(
         uint256 entranceFee,
@@ -111,7 +112,9 @@ contract PrizePool is VRFConsumerBaseV2Plus {
             extraArgs: VRFV2PlusClient._argsToBytes(VRFV2PlusClient.ExtraArgsV1({nativePayment: false}))
         });
 
-        s_vrfCoordinator.requestRandomWords(request);
+        uint256 requestId = s_vrfCoordinator.requestRandomWords(request);
+
+        emit RandomnessRequested(requestId);
     }
 
     function fulfillRandomWords(
@@ -150,5 +153,13 @@ contract PrizePool is VRFConsumerBaseV2Plus {
 
     function getParticipant(uint256 index) external view returns (address) {
         return s_participants[index];
+    }
+
+    function getLastTimeStamp() external view returns (uint256) {
+        return s_lastTimeStamp;
+    }
+
+    function getRecentWinner() external view returns (address) {
+        return s_recentWinner;
     }
 }
